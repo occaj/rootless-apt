@@ -1,64 +1,110 @@
-# Rootless APT
+# rootless-apt
+A fully rootless package manager for Debian/Ubuntu systems — no sudo, no system modifications, and no privileged operations. Everything runs entirely in user space, fully isolated inside $HOME/.rootless-apt.
 
-Rootless APT is a Bash-based package management script that allows you to install, update, and remove Debian packages **without root privileges**. It installs packages in a user directory and manages dependencies automatically.
+rootless-apt provides two installation modes:
+1. Rootless extraction using dpkg-deb  
+2. PROOT-based APT inside a private Debian minbase rootfs  
+
+This allows you to install and run Debian packages even on systems where you do not have root access.
 
 ## Features
 
-- Install Debian packages locally in `~/.rootless-apt/packages`
-- Automatically resolves and downloads dependencies
-- Update single packages or all installed packages
-- Remove packages cleanly
-- Keeps track of installed versions and files
-- Updates PATH and LD_LIBRARY_PATH for local packages
+### Fully rootless
+No sudo required.  
+No system-wide changes.  
+No external dependencies beyond:
+- apt-get  
+- dpkg-deb  
+- bundled fakeroot (internal use only)  
+- bundled proot  
+- automatically installed mmdebstrap  
 
-## Installation
+Everything is contained inside $HOME/.rootless-apt.
 
-1. Clone or download this repository.
-2. Make the script executable:
+### Automatic bootstrap
+On first use, rootless-apt will:
+1. Install mmdebstrap rootlessly (via dpkg-deb -x)  
+2. Build a chrootless Debian minbase rootfs  
+3. Automatically switch to PROOT for APT-based installs  
 
-chmod +x rootless-apt.sh
+All without root privileges.
 
-3. Run commands using:
+### Smart executable selection
+rootless-apt scans every file inside a package and automatically selects the best executable.
 
-./rootless-apt.sh <command> <package>
+Selection rules:
+- Any file with the x-bit is a candidate  
+- ELF binaries get +200 score  
+- Shebang scripts get +100 score  
+- Filename matches package name → +1000 score  
+- Path priority (/usr/bin > /bin > /usr/sbin > …)  
+- If scores tie, the smallest file wins  
+
+This ensures the correct binary is always chosen, even for complex packages.
+
+## Installation modes
+
+### 1. Rootless install (dpkg-deb extract)
+Used when installing without --proot.
+
+- Downloads the .deb  
+- Extracts it into $HOME/.rootless-apt  
+- Selects the best executable  
+- Creates a symlink in $HOME/.rootless-apt/bin  
+
+Rootless-installed programs run directly on the host.
+
+### 2. PROOT install (APT inside rootfs)
+Used when installing with --proot.
+
+- Runs apt-get inside the private rootfs  
+- Installs packages exactly like a real system  
+- Selects the best executable  
+- Creates a wrapper script in $HOME/.rootless-apt/bin  
+
+Wrapper format:
+#!/bin/bash  
+exec proot -0 -R "$HOME/.rootless-apt/proot/rootfs" <path-inside-rootfs> "$@"  
+
+PROOT-installed programs always run inside the PROOT environment.
+
+## Directory layout
+
+~/.rootless-apt/  
+    bin/          → symlinks (rootless) + wrapper scripts (PROOT)  
+    usr/          → rootless-extracted files  
+    proot/rootfs/ → private Debian minbase for PROOT installs  
+    archives/     → downloaded .deb files  
+    status/       → per-package install mode tracking  
+
+Nothing touches your real system.
 
 ## Usage
 
-./rootless-apt.sh install <package>      # Install a package locally  
-./rootless-apt.sh remove <package>       # Remove a local package  
-./rootless-apt.sh update <package>       # Update a local package  
-./rootless-apt.sh update-all             # Update all local packages  
-./rootless-apt.sh list                    # List all installed local packages  
+Install a package rootlessly:  
+./rootless-apt.sh install cowsay  
 
-## Environment Variables
+Install a package inside PROOT:  
+./rootless-apt.sh install sl --proot  
 
-The script automatically adds:
+Remove a package:  
+./rootless-apt.sh remove sl  
 
-export PATH="$HOME/.rootless-apt/packages/usr/bin:$PATH"  
-export LD_LIBRARY_PATH="$HOME/.rootless-apt/packages/usr/lib:$LD_LIBRARY_PATH"  
+Clean caches:  
+./rootless-apt.sh clean  
 
-to your `~/.bashrc` if not already present.
+Reset everything:  
+./rootless-apt.sh reset  
 
-## Directory Structure
+## Why rootless-apt exists
+Many environments (shared servers, university systems, restricted VMs, containers) do not allow:
+- sudo  
+- installing system packages  
+- modifying /usr or /etc  
 
-~/.rootless-apt/  
-├── archives/    # Downloaded .deb files  
-├── packages/    # Extracted packages  
-└── status/      # Installed package info (versions and files)  
-
-## Dependencies
-
-- apt-get (for downloading packages)  
-- dpkg-deb (for extracting packages)  
-- apt-rdepends (for resolving dependencies)  
-- Standard GNU utilities (awk, sort, grep, ls, etc.)  
+rootless-apt provides a clean, deterministic way to install and run Debian packages anyway — without touching the host system.
 
 ## License
+This project is licensed under the **GNU General Public License v3.0 (GPLv3)**.  
+See the `LICENSE` file for full details.
 
-This project is licensed under the **GNU General Public License v3 (GPLv3)**. See `LICENSE` for details.  
-
-## Notes
-
-- This script **does not require root**.  
-- Only packages compatible with your system architecture will work.  
-- Files are installed under your home directory and do not interfere with system packages.  
